@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+
+  <head>
+    <meta charset="UTF-8">
+    <title>Untitled</title>
+    
+
+  </head>
+    
+  <body>
+  <!DOCTYPE html>
+<html lang="am">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Air-Blown Lottery (15 Players)</title>
+    <style>
+        :root { --bg: #0f172a; --primary: #3b82f6; --accent: #f59e0b; --win: #22c55e; }
+        * { box-sizing: border-box; touch-action: manipulation; }
+        
+        body { 
+            margin: 0; font-family: 'Segoe UI', sans-serif; background: var(--bg); color: white;
+            height: 100vh; overflow: hidden; display: flex; flex-direction: column;
+        }
+
+        .header-section {
+            padding: 10px; background: #1e293b; border-bottom: 2px solid #334155;
+            text-align: center; flex-shrink: 0;
+        }
+
+        .glass-sphere {
+            width: 100px; height: 100px; background: radial-gradient(circle, rgba(255,255,255,0.1), transparent);
+            border: 3px solid rgba(255, 255, 255, 0.3); border-radius: 50%;
+            margin: 0 auto; position: relative; overflow: hidden;
+            box-shadow: inset 0 0 15px rgba(59, 130, 246, 0.3);
+        }
+
+        .air-ball {
+            width: 12px; height: 12px; border-radius: 50%; position: absolute;
+            background: radial-gradient(circle at 30% 30%, var(--accent), #9a3412);
+        }
+
+        @keyframes blow {
+            0% { transform: translate(0, 0); }
+            33% { transform: translate(35px, -55px); }
+            66% { transform: translate(-25px, -75px); }
+            100% { transform: translate(0, 0); }
+        }
+
+        .game-area {
+            flex-grow: 1; overflow-y: auto; padding: 8px;
+            display: grid; grid-template-columns: repeat(3, 1fr);
+            gap: 6px; align-content: start;
+        }
+
+        /* ሰፋ ያሉ ስክሪኖች ላይ ካርዶቹን 5 በአንድ ረድፍ ያደርጋል */
+        @media (min-width: 600px) { .game-area { grid-template-columns: repeat(5, 1fr); } }
+
+        .player-board { 
+            background: #1e293b; padding: 6px; border-radius: 10px; 
+            border: 1px solid #475569; font-size: 11px; text-align: center;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+        .player-board.active-win { 
+            border-color: var(--win); background: #064e3b; 
+            box-shadow: 0 0 15px var(--win); 
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); }
+        }
+
+        .slots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-top: 6px; }
+        .slot { 
+            height: 22px; background: #0f172a; border-radius: 4px; 
+            display: flex; align-items: center; justify-content: center; 
+            border: 1px solid #334155; font-size: 10px; font-weight: bold;
+        }
+        .slot.filled { background: var(--primary); border-color: white; animation: pop 0.3s forwards; }
+
+        @keyframes pop { 0% { transform: scale(0.5); } 100% { transform: scale(1); } }
+        
+        .btn-draw { 
+            position: fixed; bottom: 15px; right: 20px; left: 20px;
+            background: var(--accent); color: black; padding: 15px; 
+            border: none; border-radius: 12px; font-weight: bold; font-size: 18px; z-index: 100;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+        }
+
+        #current-ball { font-weight: bold; color: var(--accent); font-size: 18px; margin-top: 5px; }
+        #countdown-box { color: #f87171; font-weight: bold; font-size: 14px; display: none; }
+    </style>
+</head>
+<body>
+
+<div class="header-section">
+    <div class="glass-sphere" id="sphere"></div>
+    <div id="current-ball">ለመጀመር ተዘጋጅቷል</div>
+    <div id="countdown-box">እረፍት: <span id="timer">30</span> ሰከንድ</div>
+</div>
+
+<div class="game-area" id="main-grid"></div>
+
+<button class="btn-draw" id="drawBtn" onclick="initAudioAndStart()">ጨዋታውን ጀምር (1-15)</button>
+
+<script>
+    const sphere = document.getElementById('sphere');
+    let gameStats = {};
+    let isDrawing = false;
+    const totalPlayers = 15; // ወደ 15 ተቀይሯል
+    const maxSlots = 4;
+    let audioCtx, noiseNode, filter;
+
+    function setupWindSound() {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const bufferSize = 2 * audioCtx.sampleRate,
+        noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate),
+        output = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) { output[i] = Math.random() * 2 - 1; }
+
+        noiseNode = audioCtx.createBufferSource();
+        noiseNode.buffer = noiseBuffer;
+        noiseNode.loop = true;
+
+        filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(400, audioCtx.currentTime);
+
+        const gainNode = audioCtx.createGain();
+        gainNode.gain.setValueAtTime(0.05, audioCtx.currentTime);
+
+        noiseNode.connect(filter);
+        filter.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        noiseNode.start();
+    }
+
+    function playSpeech(text) {
+        if ('speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'en-US';
+            utterance.rate = 1.1;
+            window.speechSynthesis.speak(utterance);
+        }
+    }
+
+    function createAirBalls() {
+        sphere.innerHTML = "";
+        for (let i = 0; i < 20; i++) { // ለ15 ሰው እንዲበቃ ኳሶችን ጨምረናል
+            let ball = document.createElement('div');
+            ball.className = 'air-ball';
+            ball.style.left = (Math.random() * 85) + 'px';
+            ball.style.top = (40 + Math.random() * 45) + 'px';
+            ball.style.animation = `blow ${0.3 + Math.random() * 0.4}s infinite alternate ease-in-out`;
+            sphere.appendChild(ball);
+        }
+    }
+
+    function createGame() {
+        const grid = document.getElementById('main-grid');
+        grid.innerHTML = "";
+        for(let p=1; p<=totalPlayers; p++) {
+            gameStats[p] = 0;
+            const board = document.createElement('div');
+            board.className = 'player-board';
+            board.id = `board-${p}`;
+            board.innerHTML = `<b>ተጫዋች ${p}</b><div class="slots" id="slots-${p}"></div>`;
+            grid.appendChild(board);
+            const slotContainer = document.getElementById(`slots-${p}`);
+            for(let i=0; i<maxSlots; i++) {
+                let s = document.createElement('div');
+                s.className = 'slot';
+                s.id = `slot-${p}-${i}`;
+                slotContainer.appendChild(s);
+            }
+        }
+        createAirBalls();
+    }
+
+    function initAudioAndStart() {
+        if(!audioCtx) setupWindSound();
+        startDrawing();
+    }
+
+    async function startDrawing() {
+        if(isDrawing) return;
+        isDrawing = true;
+        document.getElementById('drawBtn').style.display = "none";
+        document.getElementById('countdown-box').style.display = "none";
+        
+        if(filter) filter.frequency.exponentialRampToValueAtTime(1000, audioCtx.currentTime + 1);
+
+        while(isDrawing) {
+            await new Promise(r => setTimeout(r, 1600));
+            let drawnNum = Math.floor(Math.random() * totalPlayers) + 1;
+            document.getElementById('current-ball').innerText = `🔵 የወጣው ቁጥር: #${drawnNum}`;
+            playSpeech("Number " + drawnNum);
+
+            if(gameStats[drawnNum] < maxSlots) {
+                let idx = gameStats[drawnNum];
+                const target = document.getElementById(`slot-${drawnNum}-${idx}`);
+                target.classList.add('filled');
+                target.innerText = drawnNum;
+                gameStats[drawnNum]++;
+            }
+
+            if(gameStats[drawnNum] === maxSlots) {
+                document.getElementById(`board-${drawnNum}`).classList.add('active-win');
+                playSpeech("Player " + drawnNum + " wins!");
+                if(filter) filter.frequency.exponentialRampToValueAtTime(400, audioCtx.currentTime + 2);
+                isDrawing = false;
+                startRestTimer();
+                break;
+            }
+            await new Promise(r => setTimeout(r, 800));
+        }
+    }
+
+    function startRestTimer() {
+        let timeLeft = 30;
+        const box = document.getElementById('countdown-box');
+        const timerTxt = document.getElementById('timer');
+        box.style.display = "block";
+
+        const interval = setInterval(() => {
+            timeLeft--;
+            timerTxt.innerText = timeLeft;
+            if (timeLeft <= 0) {
+                clearInterval(interval);
+                resetGame();
+            }
+        }, 1000);
+    }
+
+    function resetGame() {
+        createGame();
+        startDrawing();
+    }
+
+    createGame();
+</script>
+</body>
+</html>
+    
+  </body>
+  
+</html>
